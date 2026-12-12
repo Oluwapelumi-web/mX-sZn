@@ -30,6 +30,10 @@ export default function AdminPage() {
   const [session, setSession] = useState(null)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [recoveryMode, setRecoveryMode] = useState(false)
+  const [forgotMode, setForgotMode] = useState(false)
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [section, setSection] = useState('overview')
@@ -70,7 +74,16 @@ export default function AdminPage() {
     if (!isSupabaseConfigured) return undefined
     let active = true
     const resolve = async nextSession => { if (active) await resolveOwner(nextSession) }
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => { resolve(nextSession) })
+    const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setRecoveryMode(true)
+        setSession(nextSession)
+        setAuthStatus('signedOut')
+        setNotice('')
+        return
+      }
+      resolve(nextSession)
+    })
     supabase.auth.getSession().then(({ data, error }) => {
       if (!active) return
       if (error) {
@@ -126,6 +139,36 @@ export default function AdminPage() {
       setNotice('Sign-in failed. Check the email and password for the owner account.')
       return
     }
+    await resolveOwner(data.session)
+  }
+
+  async function requestPasswordReset(event) {
+    event.preventDefault()
+    if (!email.trim()) return setNotice('Enter your owner account email first.')
+    setBusy(true)
+    setNotice('')
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: window.location.origin + '/owner',
+    })
+    setBusy(false)
+    if (error) return setNotice(error.message)
+    setNotice('Password reset email sent. Open the newest email and follow its link.')
+  }
+
+  async function saveNewPassword(event) {
+    event.preventDefault()
+    if (newPassword.length < 8) return setNotice('Use a password with at least 8 characters.')
+    if (newPassword !== confirmPassword) return setNotice('The passwords do not match.')
+    setBusy(true)
+    setNotice('')
+    const { error } = await supabase.auth.updateUser({ password: newPassword })
+    setBusy(false)
+    if (error) return setNotice(error.message)
+    setRecoveryMode(false)
+    setNewPassword('')
+    setConfirmPassword('')
+    setPassword('')
+    const { data } = await supabase.auth.getSession()
     await resolveOwner(data.session)
   }
 
@@ -337,9 +380,13 @@ export default function AdminPage() {
 
   if (!isSupabaseConfigured) return <main className="owner-shell"><div className="owner-top"><Link to="/" className="owner-brand">m<span>X</span> sZn <small>OWNER AREA</small></Link></div><section className="owner-setup"><p className="eyebrow">PRIVATE OWNER DASHBOARD</p><h1>Connect the store database</h1><p>{supabaseSetupMessage}</p><ol><li>Create a Supabase project.</li><li>Copy <code>.env.example</code> to <code>.env.local</code> and add the project URL and anon key.</li><li>Run the SQL migration in <code>supabase/migrations</code>.</li><li>Create the owner account in Supabase Auth and grant its owner role as documented in the README.</li></ol><Link to="/" className="button button-dark">RETURN TO STOREFRONT</Link></section></main>
 
+  if (recoveryMode) return <main className="owner-shell"><div className="owner-top"><Link to="/" className="owner-brand">m<span>X</span> sZn <small>OWNER AREA</small></Link></div><form className="owner-login" onSubmit={saveNewPassword}><p className="eyebrow">PRIVATE OWNER DASHBOARD</p><h1>Choose a new password</h1><p>Enter and confirm your new owner account password.</p>{notice && <p className="owner-notice" role="status">{notice}</p>}<label>New password<input type="password" autoComplete="new-password" minLength={8} required value={newPassword} onChange={event => setNewPassword(event.target.value)} /></label><label>Confirm new password<input type="password" autoComplete="new-password" minLength={8} required value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} /></label><button className="button button-dark" disabled={busy}>{busy ? 'SAVING…' : 'SAVE NEW PASSWORD'}</button></form></main>
+
   if (authStatus === 'checking') return <main className="owner-shell"><p className="owner-loading">Checking owner access…</p></main>
   if (authStatus === 'denied') return <main className="owner-shell"><section className="owner-setup"><h1>Owner access could not be verified</h1><p role="alert">{notice}</p><button className="button button-dark" onClick={signOut}>Sign out</button></section></main>
-  if (!session || authStatus !== 'owner') return <main className="owner-shell"><div className="owner-top"><Link to="/" className="owner-brand">m<span>X</span> sZn <small>OWNER AREA</small></Link></div><form className="owner-login" onSubmit={signIn}><p className="eyebrow">PRIVATE OWNER DASHBOARD</p><h1>Sign in</h1><p>Owner access is verified by Supabase and database Row Level Security.</p>{notice && <p className="owner-notice" role="status">{notice}</p>}<label>Email<input type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)} /></label><label>Password<input type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} /></label><button className="button button-dark" disabled={busy}>{busy ? 'CHECKING…' : 'SIGN IN'}</button><Link to="/" className="owner-back">Return to storefront</Link></form></main>
+  if (!session || authStatus !== 'owner') return forgotMode
+    ? <main className="owner-shell"><div className="owner-top"><Link to="/" className="owner-brand">m<span>X</span> sZn <small>OWNER AREA</small></Link></div><form className="owner-login" onSubmit={requestPasswordReset}><p className="eyebrow">PRIVATE OWNER DASHBOARD</p><h1>Reset password</h1><p>Enter your owner account email. We'll send you a secure reset link.</p>{notice && <p className="owner-notice" role="status">{notice}</p>}<label>Email<input type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)} /></label><button className="button button-dark" disabled={busy}>{busy ? 'SENDING…' : 'SEND RESET LINK'}</button><button type="button" className="owner-back" onClick={() => { setForgotMode(false); setNotice('') }}>Back to sign in</button></form></main>
+    : <main className="owner-shell"><div className="owner-top"><Link to="/" className="owner-brand">m<span>X</span> sZn <small>OWNER AREA</small></Link></div><form className="owner-login" onSubmit={signIn}><p className="eyebrow">PRIVATE OWNER DASHBOARD</p><h1>Sign in</h1><p>Owner access is verified by Supabase and database Row Level Security.</p>{notice && <p className="owner-notice" role="status">{notice}</p>}<label>Email<input type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)} /></label><label>Password<input type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} /></label><button className="button button-dark" disabled={busy}>{busy ? 'CHECKING…' : 'SIGN IN'}</button><button type="button" className="owner-back" onClick={() => { setForgotMode(true); setNotice('') }}>Forgot password?</button><Link to="/" className="owner-back">Return to storefront</Link></form></main>
 
   return <main className="owner-shell"><header className="owner-header"><Link to="/" className="owner-brand">m<span>X</span> sZn <small>OWNER AREA</small></Link><div><span>{session.user.email}</span><button className="owner-signout" disabled={busy} onClick={signOut}>Sign out</button></div></header><div className="owner-layout"><aside className="owner-nav" aria-label="Owner dashboard"><p className="eyebrow">STORE MANAGEMENT</p>{['overview', 'products', 'collections', 'campaigns'].map(item => <button key={item} className={section === item ? 'owner-nav-active' : ''} onClick={() => setSection(item)}>{item[0].toUpperCase() + item.slice(1)}</button>)}</aside><section className="owner-content"><div className="owner-title-row"><div><p className="eyebrow">mX sZn / OWNER</p><h1>{section === 'overview' ? 'Store overview' : section[0].toUpperCase() + section.slice(1)}</h1></div><button className="owner-refresh" disabled={busy} onClick={refreshDashboard}>{busy ? 'Working…' : 'Refresh data'}</button></div>{notice && <p className="owner-notice" role="status">{notice}</p>}
     {section === 'overview' && <><div className="owner-stats"><article><span>PRODUCTS</span><strong>{products.length}</strong></article><article><span>PUBLISHED</span><strong>{products.filter(item => item.is_published).length}</strong></article><article><span>AVAILABLE TO ORDER</span><strong>{products.filter(item => item.is_available).length}</strong></article><article><span>CAMPAIGNS</span><strong>{campaigns.length}</strong></article></div><div className="owner-panel"><h2>Store readiness</h2><p>Draft products stay private. Publishing controls catalogue visibility; availability controls whether a visitor can add a piece to their bag. WhatsApp sends an order request only and processes no payment.</p><p>For the first owner account, follow the one-time SQL step in the README. No public sign-up is enabled.</p><button className="button button-dark" onClick={() => setSection('products')}>MANAGE PRODUCTS</button></div></>}
