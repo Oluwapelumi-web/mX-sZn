@@ -10,10 +10,11 @@ import {
 import { products as demoProducts } from './data/products'
 import { useCatalog } from './lib/useCatalog'
 import { buildWhatsAppUrl, calculateSubtotal, createOrderReference, money, validateCartItem } from './lib/commerce'
+import { createSignedImageUrl } from './lib/imageUrls'
 import { isSupabaseConfigured } from './lib/supabaseConfig'
+import StoreImage, { imageFallback } from './components/StoreImage'
 const AdminPage = lazy(() => import('./admin/AdminPage'))
 
-const imageFallback = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1000"><rect width="800" height="1000" fill="#ecece8"/><text x="50%" y="48%" text-anchor="middle" font-family="Arial,sans-serif" font-size="58" font-weight="700" fill="#171717">mX sZn</text><text x="50%" y="56%" text-anchor="middle" font-family="Arial,sans-serif" font-size="24" letter-spacing="4" fill="#d72c32">IMAGE UNAVAILABLE</text></svg>')
 function showImageFallback(event) { event.currentTarget.onerror = null; event.currentTarget.src = imageFallback }
 const WHATSAPP = '2349162381834'
 
@@ -88,7 +89,7 @@ function ProductCard({ product }) {
   return (
     <Link to={`/product/${product.id}`} className="product-card">
       <div className="product-image-wrap">
-        <img src={product.image || imageFallback} alt={product.name} loading="lazy" onError={showImageFallback} />
+        <StoreImage src={product.image} storagePath={product.imagePath} alt={product.name} loading="lazy" />
         <span className={'product-tag ' + (product.isDemo ? 'sample-tag' : product.isAvailable ? '' : 'sold-out-tag')}>{product.isDemo ? 'DEMO' : product.isAvailable ? (product.gender === 'men' ? 'MEN' : 'WOMEN') : 'UNAVAILABLE'}</span>
         <span className="product-arrow"><ArrowUpRight size={20} /></span>
       </div>
@@ -227,9 +228,9 @@ function ProductDetail({ addToCart, products }) {
       <p className="breadcrumbs"><Link to="/">HOME</Link> / <Link to={`/collections/${product.gender}`}>{product.gender.toUpperCase()}</Link> / {product.name.toUpperCase()}</p>
       <div className="detail-layout">
         <div className="detail-gallery">
-          <div className="detail-main-image"><img src={product.images[activeImage] || imageFallback} alt={product.name} onError={showImageFallback}/></div>
+          <div className="detail-main-image"><StoreImage src={product.images[activeImage]} storagePath={product.imagePaths?.[activeImage]} alt={product.name}/></div>
           <div className="detail-thumbnails">
-            {product.images.map((img, i) => <button key={img} className={activeImage === i ? 'thumb selected' : 'thumb'} onClick={() => setActiveImage(i)}><img src={img || imageFallback} onError={showImageFallback} alt={`${product.name} view ${i + 1}`}/></button>)}
+            {product.images.map((img, i) => <button key={product.imagePaths?.[i] || img || i} className={activeImage === i ? 'thumb selected' : 'thumb'} onClick={() => setActiveImage(i)}><StoreImage src={img} storagePath={product.imagePaths?.[i]} alt={`${product.name} view ${i + 1}`}/></button>)}
           </div>
         </div>
         <div className="detail-info">
@@ -296,7 +297,7 @@ function CartDrawer({ cart, onClose, onUpdate, onRemove }) {
     <aside className="cart-drawer" onClick={event => event.stopPropagation()} aria-label="Shopping bag">
       <div className="drawer-header"><div><p className="eyebrow">YOUR SELECTION</p><h2>YOUR BAG ({cart.length})</h2></div><button className="icon-button" onClick={onClose} aria-label="Close shopping bag"><X/></button></div>
       {cart.length === 0 ? <div className="cart-empty"><ShoppingBag size={36}/><h3>Your bag is waiting.</h3><p>Find something that feels like you.</p><Link to="/collections/all" className="button button-dark" onClick={onClose}>EXPLORE COLLECTIONS</Link></div> : <>
-        <div className="cart-items">{cart.map(item => <div className="cart-item" key={item.id + '-' + item.size}><img src={item.image || imageFallback} alt={item.name} onError={showImageFallback}/><div className="cart-item-info"><h3>{item.name}</h3><p>SIZE: {item.size}</p><strong>{money(item.price * item.quantity)}</strong><div className="cart-quantity"><button aria-label={'Decrease ' + item.name} onClick={() => onUpdate(item.id, item.size, Math.max(1, item.quantity - 1))}>−</button><span>{item.quantity}</span><button aria-label={'Increase ' + item.name} onClick={() => onUpdate(item.id, item.size, Math.min(99, item.quantity + 1))}>+</button><button className="remove-item" aria-label={'Remove ' + item.name} onClick={() => onRemove(item.id, item.size)}>REMOVE</button></div></div></div>)}</div>
+        <div className="cart-items">{cart.map(item => <div className="cart-item" key={item.id + '-' + item.size}><StoreImage src={item.image} storagePath={item.imagePath} alt={item.name}/><div className="cart-item-info"><h3>{item.name}</h3><p>SIZE: {item.size}</p><strong>{money(item.price * item.quantity)}</strong><div className="cart-quantity"><button aria-label={'Decrease ' + item.name} onClick={() => onUpdate(item.id, item.size, Math.max(1, item.quantity - 1))}>−</button><span>{item.quantity}</span><button aria-label={'Increase ' + item.name} onClick={() => onUpdate(item.id, item.size, Math.min(99, item.quantity + 1))}>+</button><button className="remove-item" aria-label={'Remove ' + item.name} onClick={() => onRemove(item.id, item.size)}>REMOVE</button></div></div></div>)}</div>
         <div className="cart-summary"><div className="cart-total"><span>SUBTOTAL</span><strong>{money(total)}</strong></div><p>This opens WhatsApp with an order request. The mX sZn team must confirm availability and delivery. No payment is processed here.</p><a className="button button-dark whatsapp-button" key={orderUrl} href={orderUrl} target="_blank" rel="noreferrer">CONTINUE ON WHATSAPP <ArrowUpRight size={18}/></a><button className="continue-shopping" onClick={onClose}>CONTINUE SHOPPING</button></div>
       </>}
     </aside>
@@ -321,10 +322,9 @@ function Storefront() {
       if (!current) { if (!cancelled) setCampaign(null); return }
       let imageUrl = ''
       if (current.image_path) {
-        const { data: imageData } = await supabase.storage.from('product-images').createSignedUrl(current.image_path, 3600)
-        imageUrl = imageData?.signedUrl || ''
+        imageUrl = await createSignedImageUrl(supabase.storage, current.image_path)
       }
-      if (!cancelled) setCampaign({ ...current, imageUrl })
+      if (!cancelled) setCampaign({ ...current, imageUrl, imagePath: current.image_path || '' })
     }
     loadCampaign().catch(error => console.error('Campaign request failed:', error))
     return () => { cancelled = true }
@@ -349,7 +349,7 @@ function Storefront() {
     {catalog.mode === 'demo' && <div className="catalog-notice" role="status">DEMONSTRATION CONTENT — sample products, imagery, prices and availability are not confirmed inventory. Demo items cannot be ordered.</div>}
     {catalog.mode === 'loading' && <div className="catalog-notice" role="status">Loading the published mX sZn catalogue…</div>}
     {catalog.mode === 'error' && <div className="catalog-notice" role="alert">{catalog.error}</div>}
-    {campaign && <aside className="campaign-strip">{campaign.imageUrl && <img src={campaign.imageUrl} alt="" onError={showImageFallback}/>}<div><strong>{campaign.title}</strong>{campaign.body && <span>{campaign.body}</span>}</div>{safeCampaignHref && (safeCampaignHref.startsWith('/') ? <Link to={safeCampaignHref}>DISCOVER <ArrowUpRight size={15}/></Link> : <a href={safeCampaignHref} target="_blank" rel="noreferrer">DISCOVER <ArrowUpRight size={15}/></a>)}</aside>}
+    {campaign && <aside className="campaign-strip">{campaign.imagePath && <StoreImage src={campaign.imageUrl} storagePath={campaign.imagePath} alt=""/>}<div><strong>{campaign.title}</strong>{campaign.body && <span>{campaign.body}</span>}</div>{safeCampaignHref && (safeCampaignHref.startsWith('/') ? <Link to={safeCampaignHref}>DISCOVER <ArrowUpRight size={15}/></Link> : <a href={safeCampaignHref} target="_blank" rel="noreferrer">DISCOVER <ArrowUpRight size={15}/></a>)}</aside>}
     <Routes>
       <Route path="/" element={<Home products={products}/>}/>
       <Route path="/collections/:gender" element={<Collection products={products}/>}/>
